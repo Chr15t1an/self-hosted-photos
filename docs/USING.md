@@ -57,9 +57,10 @@ shows its file name instead.
 - **Filters:** pick a tag, show only OK-for-social items, or show archived items.
 - **The viewer:** tap any item. Photos open as their fast web version; **Download** always gives you the full
   original. Videos stream, and you can jump anywhere in a long video without loading all of it.
-- **In the viewer** you can add or remove tags, archive (hide from the grid but keep it), move between spaces, switch
-  OK for social on or off (Library only), and **delete**. Delete is permanent: the original, thumbnail and web version
-  are removed from storage, after you confirm.
+- **In the viewer** you can add or remove tags, archive (hide from the grid but keep it), move between spaces, and switch
+  OK for social on or off (Library only). There is no delete: archive is how a photo leaves the grid, and the
+  **archived** filter shows it again, where **Unarchive** puts it back. The app never removes an original; taking one
+  out of storage for good is a manual R2 and D1 job, on purpose.
 
 ## Selecting, groups and sharing
 
@@ -92,7 +93,7 @@ can see and change everything. There are no per-person permissions.
 The uploader needs two things, both in `~/.config/photos/credentials.env` on the computer that ran the deploy:
 `PHOTOS_URL`, and the token pair `PHOTOS_CLIENT_ID` / `PHOTOS_CLIENT_SECRET`. Copy that file to the same place on
 the other computer (`chmod 600` it), or set those three as environment variables there. Treat the token like a
-password: anyone with it can upload and delete.
+password: anyone with it can upload, change and archive photos.
 
 ## Once a year: renew the uploader's credentials
 

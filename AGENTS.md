@@ -19,7 +19,7 @@ Read [README.md](README.md) for what the app is. The by-hand version of these st
   the Worker, behind Access.
 - **Never run `wrangler login`.** Use an API token, as described below.
 - **Going live is the human's decision.** Ask before the first `npm run deploy` (it puts the app on their hostname),
-  before `--replace-dns` (it deletes a DNS record), and before deleting any photos.
+  before `--replace-dns` (it deletes a DNS record).
 - If a step fails, read the error. The scripts' errors say what's missing. Fix the cause and re-run the step. Every
   script is safe to re-run.
 
@@ -105,7 +105,7 @@ smoke test. Success is these two lines at the end:
 
 ```
 no credentials → 302 (Access login, good)
-service token → 200 {"who":"service:…"}
+service token → 200 {"who":"service:…",…}
 ```
 
 If the first line says anything other than "Access login, good", **stop and tell the human**: the app may be
@@ -121,8 +121,8 @@ npm run photos -- upload /tmp/photo-smoke --space library --tag smoke-test   # s
 ```
 
 Then have the **HUMAN** open `https://<hostname>`, sign in with their email and the code it sends, and confirm they
-see the smoke-test photo in **Library**. You can't do the email login for them. Afterwards, offer to delete the test
-photo; it's in the viewer, and deleting it is permanent.
+see the smoke-test photo in **Library**. You can't do the email login for them. Afterwards, offer to archive the test
+photo in the viewer; the app has no delete.
 
 Report back with: the URL, who can sign in, what you verified (the two smoke lines, the upload, the skip), and what
 only the human verified (the browser login).

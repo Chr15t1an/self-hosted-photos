@@ -130,19 +130,6 @@ $("#lb-tags").addEventListener("click", async (e) => {
 });
 $("#lb-social").addEventListener("change", (e) => update((it) => api(`/api/items/${it.id}`, { method: "PATCH", body: JSON.stringify({ social_ok: e.target.checked }) })).catch((err) => { alert(err.message); e.target.checked = !e.target.checked; }));
 $("#lb-archive").addEventListener("click", () => update((it) => api(`/api/items/${it.id}`, { method: "PATCH", body: JSON.stringify({ archived: !it.archived }) })));
-$("#lb-delete").addEventListener("click", async () => {
-  const it = state.items[state.open];
-  if (!confirm(`Delete "${it.filename}" permanently? The original file is removed and this can't be undone.`)) return;
-  try {
-    await api(`/api/items/${it.id}`, { method: "DELETE" });
-  } catch (err) {
-    alert(`Delete failed: ${err.message}`);
-    return;
-  }
-  state.items = state.items.filter((x) => x.id !== it.id);
-  state.dirty = true;
-  $("#lightbox").close();
-});
 $("#lb-move").addEventListener("click", () => {
   const it = state.items[state.open];
   const to = it.space === "family" ? "library" : "family";

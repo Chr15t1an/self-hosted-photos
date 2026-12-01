@@ -26,7 +26,8 @@ people outside your list. This app has none of those yet.
   Family.
 - **A fast grid and viewer** on phone and laptop: small thumbnails, ~1 MB web versions of each photo, video that
   streams and seeks, and the untouched original whenever you download.
-- **Tags, archive, capture dates** read from the photo or video itself, and **delete** when you mean it.
+- **Tags, archive, capture dates** read from the photo or video itself. Nothing is ever deleted: archive hides a photo
+  and unarchive brings it back.
 - **Groups and sharing:** gather photos into named groups and send them to WhatsApp, Messages, AirDrop or Facebook
   from your phone's share sheet. Copies go from your device, and nothing becomes a public link.
 - **A login only your people pass:** Cloudflare Access with a one-time code by email. No passwords, free for up to 50
