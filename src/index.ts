@@ -226,28 +226,10 @@ app.delete("/api/items/:id/tags/:tag", async (c) => {
 	return r ? c.json(present(r)) : c.json({ error: "not found" }, 404);
 });
 
-/** Permanent delete: the original, thumbnail and web version leave R2, the row and its tags leave D1. No undo. */
-app.delete("/api/items/:id", async (c) => {
-	const id = c.req.param("id");
-	const r = await c.env.DB.prepare(`SELECT key, thumb_key, web_key, status, upload_id FROM items WHERE id = ?`)
-		.bind(id)
-		.first<{ key: string; thumb_key: string | null; web_key: string | null; status: string; upload_id: string | null }>();
-	if (!r) return c.json({ error: "not found" }, 404);
-	if (r.status === "uploading" && r.upload_id) {
-		try {
-			await c.env.BUCKET.resumeMultipartUpload(r.key, r.upload_id).abort();
-		} catch (err) {
-			if (!isGoneUpload(err)) throw err; // a real failure: keep the row so a retry can abort it
-		}
-	}
-	await c.env.BUCKET.delete([r.key, ...[r.thumb_key, r.web_key].filter((k): k is string => !!k)]);
-	await c.env.DB.batch([
-		c.env.DB.prepare(`DELETE FROM item_tags WHERE item_id = ?`).bind(id),
-		c.env.DB.prepare(`DELETE FROM group_items WHERE item_id = ?`).bind(id),
-		c.env.DB.prepare(`DELETE FROM items WHERE id = ?`).bind(id),
-	]);
-	return c.json({ deleted: id });
-});
+/** Archive-only: the app never removes an item. Archive it instead (PATCH {"archived": true}); unarchive brings it back. */
+app.delete("/api/items/:id", (c) =>
+	c.json({ error: "Photos can't be deleted here. Archive it instead." }, 405, { Allow: "GET, PATCH" }),
+);
 
 // ── Groups: a named, ordered set of items picked by hand, to share from a phone. Private; no public links. ──
 const MAX_GROUP = 500;
@@ -481,8 +463,9 @@ app.post("/api/uploads/:id/complete", async (c) => {
 		// Never mark a file ready that isn't the file that was declared. Drop the bad object and the row.
 		await c.env.BUCKET.delete(u.row.key);
 		await c.env.DB.batch([
-			c.env.DB.prepare(`DELETE FROM item_tags WHERE item_id = ?`).bind(id),
-			c.env.DB.prepare(`DELETE FROM items WHERE id = ?`).bind(id),
+			// Only while still uploading: a concurrent complete may have made it ready, and a ready item is never removed.
+			c.env.DB.prepare(`DELETE FROM item_tags WHERE item_id IN (SELECT id FROM items WHERE id = ? AND status = 'uploading')`).bind(id),
+			c.env.DB.prepare(`DELETE FROM items WHERE id = ? AND status = 'uploading'`).bind(id),
 		]);
 		return c.json({ error: `stored ${obj.size} bytes but ${u.row.size} were declared; upload discarded` }, 409);
 	}
@@ -500,8 +483,9 @@ app.delete("/api/uploads/:id", async (c) => {
 		if (!isGoneUpload(err)) throw err; // R2 already dropped it (7-day expiry): just clear the row
 	}
 	await c.env.DB.batch([
-		c.env.DB.prepare(`DELETE FROM item_tags WHERE item_id = ?`).bind(id),
-		c.env.DB.prepare(`DELETE FROM items WHERE id = ?`).bind(id),
+		// Only while still uploading: a concurrent complete may have made it ready, and a ready item is never removed.
+		c.env.DB.prepare(`DELETE FROM item_tags WHERE item_id IN (SELECT id FROM items WHERE id = ? AND status = 'uploading')`).bind(id),
+		c.env.DB.prepare(`DELETE FROM items WHERE id = ? AND status = 'uploading'`).bind(id),
 	]);
 	return c.json({ aborted: id });
 });
@@ -579,7 +563,7 @@ app.get("/web/:id", async (c) => {
 	return serveObject(c, r.web_key);
 });
 
-app.get("/api/me", (c) => c.json({ who: who(c) }));
+app.get("/api/me", (c) => c.json({ who: who(c), archive_only: true }));
 
 // Everything else: the static web UI.
 app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
