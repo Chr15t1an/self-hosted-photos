@@ -463,8 +463,9 @@ app.post("/api/uploads/:id/complete", async (c) => {
 		// Never mark a file ready that isn't the file that was declared. Drop the bad object and the row.
 		await c.env.BUCKET.delete(u.row.key);
 		await c.env.DB.batch([
-			c.env.DB.prepare(`DELETE FROM item_tags WHERE item_id = ?`).bind(id),
-			c.env.DB.prepare(`DELETE FROM items WHERE id = ?`).bind(id),
+			// Only while still uploading: a concurrent complete may have made it ready, and a ready item is never removed.
+			c.env.DB.prepare(`DELETE FROM item_tags WHERE item_id IN (SELECT id FROM items WHERE id = ? AND status = 'uploading')`).bind(id),
+			c.env.DB.prepare(`DELETE FROM items WHERE id = ? AND status = 'uploading'`).bind(id),
 		]);
 		return c.json({ error: `stored ${obj.size} bytes but ${u.row.size} were declared; upload discarded` }, 409);
 	}
@@ -482,8 +483,9 @@ app.delete("/api/uploads/:id", async (c) => {
 		if (!isGoneUpload(err)) throw err; // R2 already dropped it (7-day expiry): just clear the row
 	}
 	await c.env.DB.batch([
-		c.env.DB.prepare(`DELETE FROM item_tags WHERE item_id = ?`).bind(id),
-		c.env.DB.prepare(`DELETE FROM items WHERE id = ?`).bind(id),
+		// Only while still uploading: a concurrent complete may have made it ready, and a ready item is never removed.
+		c.env.DB.prepare(`DELETE FROM item_tags WHERE item_id IN (SELECT id FROM items WHERE id = ? AND status = 'uploading')`).bind(id),
+		c.env.DB.prepare(`DELETE FROM items WHERE id = ? AND status = 'uploading'`).bind(id),
 	]);
 	return c.json({ aborted: id });
 });

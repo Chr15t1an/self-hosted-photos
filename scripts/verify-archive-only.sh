@@ -17,6 +17,7 @@ if [[ "$target" != https://* ]]; then
   # Only the uploadingItem()-gated paths may remove rows/objects (research delete-path rows 3-4).
   [[ $(grep -c 'BUCKET\.delete' src/index.ts) -eq 1 ]] || fail "unexpected BUCKET.delete (only the gated upload-mismatch one may stay)"
   [[ $(grep -c 'DELETE FROM items' src/index.ts) -eq 2 ]] || fail "unexpected DELETE FROM items (only the two gated upload ones may stay)"
+  if grep 'DELETE FROM items' src/index.ts | grep -vq "status = 'uploading'"; then fail "a DELETE FROM items is not guarded by status = 'uploading'"; fi
   grep -q 'archive_only: true' src/index.ts || fail "no archive_only marker on /api/me"
   if grep -rq 'lb-delete' public/; then fail "lightbox Delete control still present"; fi
   echo "PASS local: tsc clean, no item-destroying route, no Delete control"
