@@ -40,6 +40,7 @@ dialog#lightbox[open] { display: grid; grid-template-columns: 1fr 320px; grid-te
 dialog#lightbox::backdrop { background: #000; }
 /* The stage: three slides side by side (before, this, after); the track is moved one screen left to show "this". */
 .lb-stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; }
+.lb-slide video { touch-action: none; }
 .lb-track { display: flex; width: 300%; height: 100%; transform: translateX(-33.3333%); }
 .lb-slide { width: 33.3333%; height: 100%; display: grid; place-items: center; overflow: hidden; }
 /* Fit the whole photo in the window, never taller or wider than the screen. */

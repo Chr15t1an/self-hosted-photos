@@ -358,6 +358,12 @@ function snapBack() {
   const pts = new Map();
   let g = null; // the gesture in progress
   let lastTap = 0, tapTimer = 0;
+  /** The bottom strip of a video where its own controls sit (timeline, play, volume). */
+  const onVideoControls = (e) => {
+    if (e.target.tagName !== "VIDEO") return false;
+    const r = e.target.getBoundingClientRect();
+    return e.clientY > r.bottom - 72;
+  };
   const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
   stage.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" || e.target.closest(".lb-topbar, .lb-bottom")) return;
@@ -365,7 +371,7 @@ function snapBack() {
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 2 && zoom.el()) { if (g?.mode && g.mode !== "pan") snapBack(); g = { mode: "pinch", d0: dist(), s0: zoom.s }; return; }
     if (pts.size > 1) return;
-    g = { mode: null, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, zx: zoom.x, zy: zoom.y, onVideo: e.target.tagName === "VIDEO" };
+    g = { mode: null, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, zx: zoom.x, zy: zoom.y, onVideo: e.target.tagName === "VIDEO", onControls: onVideoControls(e) };
   });
   stage.addEventListener("pointermove", (e) => {
     if (!g || !pts.has(e.pointerId)) return;
@@ -381,8 +387,8 @@ function snapBack() {
       if (Math.hypot(dx, dy) < 10) return;
       g.mode = zoom.s > 1 ? "pan" : Math.abs(dx) > Math.abs(dy) ? "x" : dy > 0 ? "down" : "up";
       if (lb().classList.contains("sheet-open")) g.mode = "none"; // the sheet is up: the photo stays put
-      // On a video, sideways drags belong to its timeline; swipe on the dark area around it to move on.
-      if (g.onVideo && g.mode !== "up") g.mode = "none";
+      // A drag that starts on a video's control strip (timeline, volume) belongs to the video; anywhere else swipes.
+      if (g.onControls) g.mode = "none";
     }
     if (g.mode === "pan") { zoom.x = g.zx + dx; zoom.y = g.zy + dy; zoom.clamp(); zoom.apply(); }
     if (g.mode === "x") {
