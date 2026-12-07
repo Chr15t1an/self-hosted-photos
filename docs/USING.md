@@ -61,6 +61,11 @@ shows its file name instead.
   OK for social on or off (Library only). There is no delete: archive is how a photo leaves the grid, and the
   **archived** filter shows it again, where **Unarchive** puts it back. The app never removes an original; taking one
   out of storage for good is a manual R2 and D1 job, on purpose.
+- **On a phone** the viewer is full screen: swipe left or right to move through the photos and videos (it keeps
+  loading as you go), swipe down to close, swipe up for the details. Pinch or double-tap to zoom, tap to hide the
+  controls; the phone's back gesture closes it. The buttons along the bottom are Comment, Archive (moves on to the
+  next photo, with Undo), Share, Tags and Original. On a video, the strip along its bottom is its own timeline.
+- **Comments:** anyone who can sign in can leave a note on a photo or video, and remove their own.
 
 ## Selecting, groups and sharing
 
