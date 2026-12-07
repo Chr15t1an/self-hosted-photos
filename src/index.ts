@@ -91,6 +91,7 @@ interface ItemRow {
 	uploaded_by: string | null;
 	uploaded_at: string;
 	tags?: string | null;
+	comment_count?: number | null;
 }
 
 function present(r: ItemRow) {
@@ -114,10 +115,12 @@ function present(r: ItemRow) {
 		uploaded_by: r.uploaded_by,
 		uploaded_at: r.uploaded_at,
 		tags: r.tags ? r.tags.split("\u001f").sort() : [],
+		comments: r.comment_count ?? 0,
 	};
 }
 
-const SELECT_ITEM = `SELECT i.*, (SELECT group_concat(tag, char(31)) FROM item_tags t WHERE t.item_id = i.id) AS tags FROM items i`;
+const SELECT_ITEM = `SELECT i.*, (SELECT group_concat(tag, char(31)) FROM item_tags t WHERE t.item_id = i.id) AS tags,
+	(SELECT count(*) FROM comments m WHERE m.item_id = i.id) AS comment_count FROM items i`;
 
 async function getItem(env: Env, id: string): Promise<ItemRow | null> {
 	return env.DB.prepare(`${SELECT_ITEM} WHERE i.id = ?`).bind(id).first<ItemRow>();
@@ -230,6 +233,33 @@ app.delete("/api/items/:id/tags/:tag", async (c) => {
 app.delete("/api/items/:id", (c) =>
 	c.json({ error: "Photos can't be deleted here. Archive it instead." }, 405, { Allow: "GET, PATCH" }),
 );
+
+// ── Comments: short notes on an item, oldest first. Anyone signed in can add one; only its author removes it. ──
+const MAX_COMMENT = 2000;
+app.get("/api/items/:id/comments", async (c) => {
+	const rows = await c.env.DB.prepare(`SELECT id, body, author, created_at FROM comments WHERE item_id = ? ORDER BY created_at, id`)
+		.bind(c.req.param("id"))
+		.all();
+	return c.json({ comments: rows.results, me: who(c) });
+});
+
+app.post("/api/items/:id/comments", async (c) => {
+	const id = c.req.param("id");
+	const { body } = await c.req.json<{ body?: unknown }>().catch(() => ({ body: undefined }));
+	const text = typeof body === "string" ? body.trim() : "";
+	if (!text) return c.json({ error: "a comment needs some text" }, 400);
+	if (text.length > MAX_COMMENT) return c.json({ error: `a comment holds at most ${MAX_COMMENT} characters` }, 400);
+	if (!(await getItem(c.env, id))) return c.json({ error: "not found" }, 404);
+	const cid = crypto.randomUUID();
+	await c.env.DB.prepare(`INSERT INTO comments (id, item_id, body, author) VALUES (?, ?, ?, ?)`).bind(cid, id, text, who(c)).run();
+	return c.json({ comment: await c.env.DB.prepare(`SELECT id, body, author, created_at FROM comments WHERE id = ?`).bind(cid).first() });
+});
+
+app.delete("/api/comments/:id", async (c) => {
+	const r = await c.env.DB.prepare(`DELETE FROM comments WHERE id = ? AND author = ?`).bind(c.req.param("id"), who(c)).run();
+	if (!r.meta.changes) return c.json({ error: "not found, or not yours to remove" }, 404);
+	return c.json({ deleted: c.req.param("id") });
+});
 
 // ── Groups: a named, ordered set of items picked by hand, to share from a phone. Private; no public links. ──
 const MAX_GROUP = 500;

@@ -73,8 +73,31 @@
 <div id="toast" class="toast" hidden></div>
 
 <dialog id="lightbox">
-  <div class="lb-media" id="lb-media"></div>
-  <aside class="lb-side">
+  <div class="lb-stage" id="lb-stage">
+    <!-- Three slides: the one before, this one, the one after. Swiping drags the track; letting go moves one over. -->
+    <div class="lb-track" id="lb-track">
+      <div class="lb-slide" id="lb-prevslide"></div>
+      <div class="lb-slide lb-media" id="lb-media"></div>
+      <div class="lb-slide" id="lb-nextslide"></div>
+    </div>
+    <div class="lb-topbar">
+      <button id="lb-down" class="lb-icon" aria-label="Close">⌄</button>
+      <span id="lb-count" class="lb-count"></span>
+      <button id="lb-info" class="lb-icon" aria-label="Details">ⓘ</button>
+    </div>
+    <div class="lb-bottom">
+      <div class="lb-title"><b id="lb-when"></b><span id="lb-sub"></span></div>
+      <div class="lb-pills" id="lb-pills">
+        <button class="pill" id="pill-comment"><span aria-hidden="true">💬</span> <span id="pill-comment-n">Comment</span></button>
+        <button class="pill" id="pill-archive"></button>
+        <button class="pill" id="pill-share"><span aria-hidden="true">↗</span> Share</button>
+        <button class="pill" id="pill-tags"><span aria-hidden="true">#</span> Tags</button>
+        <a class="pill" id="pill-download" download><span aria-hidden="true">↓</span> Original</a>
+      </div>
+    </div>
+  </div>
+  <aside class="lb-side" id="lb-side">
+    <div class="lb-grab" id="lb-grab" aria-hidden="true"></div>
     <div class="lb-top">
       <button id="lb-prev" aria-label="Previous">‹</button>
       <button id="lb-next" aria-label="Next">›</button>
@@ -93,7 +116,13 @@
       <button id="lb-share">Share</button>
       <a id="lb-download" download>Download original</a>
     </div>
+    <section class="lb-comments" id="lb-comments">
+      <h3>Comments</h3>
+      <ol id="lb-clist" class="clist"></ol>
+      <form id="lb-cform"><textarea id="lb-ctext" rows="1" maxlength="2000" placeholder="Add a comment"></textarea><button class="primary">Post</button></form>
+    </section>
   </aside>
+  <div id="lb-toast" class="lb-toast" hidden></div>
 </dialog>
 <script src="/app.js" type="module"></script>
 </body>

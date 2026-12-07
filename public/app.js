@@ -77,20 +77,53 @@ function render(from = 0) {
 }
 
 // ── Lightbox ──
+// On a phone it is a full-screen viewer: swipe left/right through the photos, down to close, up for details;
+// pinch or double-tap to zoom; tap to hide the controls. The pill row at the bottom holds the everyday actions,
+// and the details panel (tags, social, move, comments) slides up as a sheet. On a wide screen the panel sits beside.
+const lb = () => $("#lightbox");
+const origOf = (it) => `/media/${it.id}`;
+function slideHTML(it, live) {
+  if (!it) return "";
+  if (it.kind === "video") {
+    if (live) return `<video controls playsinline preload="metadata" src="/media/${it.id}" ${it.has_thumb ? `poster="/thumb/${it.id}"` : ""}></video>`;
+    return it.has_thumb ? `<img src="/thumb/${it.id}" alt="" draggable="false">` : "";
+  }
+  return `<img src="${it.has_web ? `/web/${it.id}` : origOf(it)}" data-orig="${origOf(it)}" alt="" draggable="false">`;
+}
+// A missing or broken web version falls back to the original once (any slide).
+$("#lb-track").addEventListener("error", (e) => {
+  const img = e.target;
+  if (img.tagName === "IMG" && img.dataset.orig && !img.src.endsWith(img.dataset.orig)) img.src = img.dataset.orig;
+}, true);
+
+function fillNeighbours() {
+  $("#lb-prevslide").innerHTML = slideHTML(state.items[state.open - 1], false);
+  $("#lb-nextslide").innerHTML = slideHTML(state.items[state.open + 1], false);
+}
+
+let viewGen = 0; // bumped on every open/close: a delayed move from an older view is dropped
 function openAt(i) {
-  state.open = i;
   const it = state.items[i];
   if (!it) return;
-  const media = $("#lb-media");
-  media.innerHTML = it.kind === "video"
-    ? `<video controls playsinline preload="metadata" src="/media/${it.id}" ${it.has_thumb ? `poster="/thumb/${it.id}"` : ""}></video>`
-    : `<img src="${it.has_web ? `/web/${it.id}` : `/media/${it.id}`}" alt="">`;
-  // A missing or broken web version falls back to the original once.
-  const img = media.querySelector("img");
-  if (img) img.addEventListener("error", () => { if (!img.src.endsWith(`/media/${it.id}`)) img.src = `/media/${it.id}`; }, { once: true });
+  viewGen++;
+  state.open = i;
+  zoom.reset();
+  const track = $("#lb-track");
+  track.style.transition = "none";
+  track.style.transform = "";
+  $("#lb-media").innerHTML = slideHTML(it, true);
+  fillNeighbours();
   fillSide(it);
-  const dlg = $("#lightbox");
-  if (!dlg.open) dlg.showModal();
+  loadComments(it);
+  const dlg = lb();
+  if (!dlg.open) {
+    dlg.showModal();
+    dlg.classList.remove("bare", "sheet-open");
+    history.pushState({ lb: true }, ""); // the phone's back gesture closes the viewer instead of leaving the app
+    lb().openedAt = Date.now();
+  }
+  // Swiping toward the end of what's loaded fetches the next page, so the viewer runs through the whole space.
+  if (i >= state.items.length - 3 && state.next) load(true).then(() => { if (lb().open) { fillNeighbours(); fillSide(state.items[state.open]); } }).catch(console.warn);
 }
 
 function fillSide(it) {
@@ -105,15 +138,23 @@ function fillSide(it) {
   $("#lb-social-note").hidden = it.space !== "family";
   $("#lb-archive").textContent = it.archived ? "Unarchive" : "Archive";
   $("#lb-move").textContent = it.space === "family" ? "Move to Library" : "Move to Family";
-  $("#lb-download").href = `/media/${it.id}?download=1`;
+  $("#lb-download").href = $("#pill-download").href = `/media/${it.id}?download=1`;
+  // The phone's overlay: a title like a song's, a counter, and the pill row.
+  $("#lb-when").textContent = it.captured_at ? new Date(it.captured_at).toLocaleDateString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric" }) : it.filename;
+  $("#lb-sub").textContent = [it.archived ? "Archived" : "", it.tags.slice(0, 3).join(" · ") || it.filename].filter(Boolean).join(" · ");
+  $("#lb-count").textContent = `${state.open + 1} / ${state.items.length}${state.next ? "+" : ""}`;
+  $("#pill-comment-n").textContent = it.comments ? `${it.comments}` : "Comment";
+  $("#pill-archive").innerHTML = it.archived ? `<span aria-hidden="true">↺</span> Unarchive` : `<span aria-hidden="true">🗄</span> Archive`;
+  $("#pill-archive").classList.toggle("on", it.archived);
 }
 
 async function update(fn) {
   const it = state.items[state.open];
   const fresh = await fn(it);
   Object.assign(it, fresh);
-  fillSide(it);
+  if (state.items[state.open] === it) fillSide(it);
   state.dirty = true;
+  return it;
 }
 
 $("#lb-tagform").addEventListener("submit", async (e) => {
@@ -129,20 +170,43 @@ $("#lb-tags").addEventListener("click", async (e) => {
   if (t) { await update((it) => api(`/api/items/${it.id}/tags/${encodeURIComponent(t)}`, { method: "DELETE" })); loadTags(); }
 });
 $("#lb-social").addEventListener("change", (e) => update((it) => api(`/api/items/${it.id}`, { method: "PATCH", body: JSON.stringify({ social_ok: e.target.checked }) })).catch((err) => { alert(err.message); e.target.checked = !e.target.checked; }));
-$("#lb-archive").addEventListener("click", () => update((it) => api(`/api/items/${it.id}`, { method: "PATCH", body: JSON.stringify({ archived: !it.archived }) })));
+const setArchived = (it, archived) => api(`/api/items/${it.id}`, { method: "PATCH", body: JSON.stringify({ archived }) });
+$("#lb-archive").addEventListener("click", () => update((it) => setArchived(it, !it.archived)));
+// The pill archives and moves on to the next photo (sorting through a set), with Undo in the toast.
+$("#pill-archive").addEventListener("click", async () => {
+  const it = state.items[state.open];
+  const archiving = !it.archived;
+  try { await update(() => setArchived(it, archiving)); } catch (err) { return lbToast(`Couldn't change it: ${err.message}`); }
+  lbToast(archiving ? "Archived" : "Unarchived", {
+    label: "Undo",
+    fn: async () => {
+      Object.assign(it, await setArchived(it, !archiving));
+      state.dirty = true;
+      const i = state.items.indexOf(it);
+      if (i >= 0) openAt(i);
+    },
+  });
+  const gen = viewGen;
+  if (archiving && state.items[state.open] === it && state.open < state.items.length - 1) setTimeout(() => { if (lb().open && gen === viewGen) go(1); }, 250);
+});
 $("#lb-move").addEventListener("click", () => {
   const it = state.items[state.open];
   const to = it.space === "family" ? "library" : "family";
   if (to === "family" && it.social_ok && !confirm("Moving to Family takes it out of the social pool. Continue?")) return;
   update(() => api(`/api/items/${it.id}`, { method: "PATCH", body: JSON.stringify({ space: to }) }));
 });
-const close = () => { $("#lightbox").close(); };
+const close = () => { lb().close(); };
 // Closing keeps the pages already loaded (reloading here reset the grid to page 1, and "Load more" then
 // fetched page 2 a second time). Items edited out of the current filter drop out of the grid instead.
 const matches = (it) => state.view === "group" || it.space === state.space && (state.archived ? it.archived : !it.archived)
   && (!state.tag || it.tags.includes(state.tag)) && (state.social === "" || !!it.social_ok === (state.social === "1"));
 $("#lightbox").addEventListener("close", () => {
-  $("#lb-media").innerHTML = ""; state.open = -1;
+  if (lb().open) return; // reopened before this (queued) event fired: that view is live, leave it alone
+  for (const id of ["#lb-media", "#lb-prevslide", "#lb-nextslide"]) $(id).innerHTML = "";
+  state.open = -1;
+  viewGen++;
+  $("#lb-toast").hidden = true;
+  if (history.state?.lb) history.back();
   if (!state.dirty) return;
   state.dirty = false;
   state.items = state.items.filter(matches);
@@ -150,14 +214,233 @@ $("#lightbox").addEventListener("close", () => {
   render();
   loadTags();
 });
+window.addEventListener("popstate", () => {
+  if (!lb().open || history.state?.lb) return;
+  // The late history.back() of a viewer closed a moment ago: keep this one open and restore its entry.
+  if (Date.now() - lb().openedAt < 500) history.pushState({ lb: true }, ""); else lb().close();
+});
+// Escape (or Android back inside the dialog) closes the details sheet first.
+$("#lightbox").addEventListener("cancel", (e) => { if (lb().classList.contains("sheet-open")) { e.preventDefault(); sheet(false); } });
 $("#lb-close").addEventListener("click", close);
+$("#lb-down").addEventListener("click", close);
 $("#lb-prev").addEventListener("click", () => openAt(Math.max(0, state.open - 1)));
 $("#lb-next").addEventListener("click", () => openAt(Math.min(state.items.length - 1, state.open + 1)));
 document.addEventListener("keydown", (e) => {
-  if (!$("#lightbox").open || e.target.tagName === "INPUT") return;
+  if (!lb().open || e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
   if (e.key === "ArrowLeft") $("#lb-prev").click();
   if (e.key === "ArrowRight") $("#lb-next").click();
 });
+
+// ── Details sheet (phone) ──
+function sheet(open, focus) {
+  lb().classList.toggle("sheet-open", open);
+  if (!open) { document.activeElement?.blur?.(); return; }
+  lb().classList.remove("bare");
+  const side = $("#lb-side");
+  if (focus === "comments") { $("#lb-comments").scrollIntoView({ block: "start" }); setTimeout(() => $("#lb-ctext").focus(), 260); }
+  else if (focus === "tags") { side.scrollTop = 0; setTimeout(() => $("#lb-tag").focus(), 260); }
+  else side.scrollTop = 0;
+}
+$("#lb-info").addEventListener("click", () => sheet(true));
+$("#lb-grab").addEventListener("click", () => sheet(false));
+$("#pill-comment").addEventListener("click", () => sheet(true, "comments"));
+$("#pill-tags").addEventListener("click", () => sheet(true, "tags"));
+$("#pill-share").addEventListener("click", () => $("#lb-share").click());
+// Pulling the sheet down by its handle closes it.
+{
+  let y0 = null;
+  $("#lb-grab").addEventListener("touchstart", (e) => { y0 = e.touches[0].clientY; }, { passive: true });
+  $("#lb-grab").addEventListener("touchend", (e) => { if (y0 !== null && e.changedTouches[0].clientY - y0 > 40) sheet(false); y0 = null; });
+}
+
+function lbToast(msg, action) {
+  const t = $("#lb-toast");
+  t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action.label)}</button>` : ""}`;
+  if (action) t.querySelector("button").addEventListener("click", () => { t.hidden = true; action.fn().catch((err) => lbToast(err.message)); }, { once: true });
+  t.hidden = false;
+  clearTimeout(lbToast.timer);
+  lbToast.timer = setTimeout(() => { t.hidden = true; }, 5000);
+}
+
+// ── Comments ──
+let commentsFor = null; // id of the item whose comments are showing (a slow answer for another photo is dropped)
+const authorName = (a) => (a.startsWith("service:") ? "uploader" : a.split("@")[0]);
+function ago(iso) {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(iso).toLocaleDateString();
+}
+function renderComments(list, me) {
+  $("#lb-clist").innerHTML = list.length
+    ? list.map((m) => `<li><span class="who"><b>${esc(authorName(m.author))}</b> ${esc(ago(m.created_at))}${m.author === me ? `<button data-cid="${esc(m.id)}" aria-label="Remove comment">×</button>` : ""}</span><p>${esc(m.body)}</p></li>`).join("")
+    : `<li class="meta">No comments yet.</li>`;
+}
+const comments = { list: [], me: "" };
+async function loadComments(it) {
+  commentsFor = it.id;
+  comments.list = [];
+  if (it.comments) $("#lb-clist").innerHTML = `<li class="meta">Loading…</li>`; else renderComments([], comments.me);
+  const data = await api(`/api/items/${it.id}/comments`).catch(() => null);
+  if (commentsFor !== it.id) return;
+  if (!data) { $("#lb-clist").innerHTML = `<li class="meta">Couldn't load comments.</li>`; return; }
+  Object.assign(comments, { list: data.comments, me: data.me });
+  renderComments(comments.list, comments.me);
+}
+$("#lb-cform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const box = $("#lb-ctext");
+  const body = box.value.trim();
+  const it = state.items[state.open];
+  if (!body || !it) return;
+  const btn = $("#lb-cform button");
+  btn.disabled = true;
+  try {
+    const { comment } = await api(`/api/items/${it.id}/comments`, { method: "POST", body: JSON.stringify({ body }) });
+    box.value = ""; box.style.height = "";
+    it.comments = (it.comments || 0) + 1;
+    if (commentsFor === it.id && state.items[state.open] === it) { comments.list.push(comment); comments.me = comment.author; renderComments(comments.list, comments.me); }
+    fillSide(it);
+    $("#lb-clist").lastElementChild?.scrollIntoView({ block: "nearest" });
+  } catch (err) { alert(err.message); } finally { btn.disabled = false; }
+});
+$("#lb-ctext").addEventListener("input", (e) => { e.target.style.height = ""; e.target.style.height = `${e.target.scrollHeight}px`; });
+$("#lb-ctext").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) $("#lb-cform").requestSubmit(); });
+$("#lb-clist").addEventListener("click", async (e) => {
+  const cid = e.target.closest("button[data-cid]")?.dataset.cid;
+  const it = state.items[state.open];
+  if (!cid || !it || !confirm("Remove this comment?")) return;
+  try { await api(`/api/comments/${encodeURIComponent(cid)}`, { method: "DELETE" }); } catch (err) { return alert(err.message); }
+  if (state.items[state.open] !== it) return;
+  comments.list = comments.list.filter((m) => m.id !== cid);
+  it.comments = Math.max(0, (it.comments || 1) - 1);
+  renderComments(comments.list, comments.me);
+  fillSide(it);
+});
+
+// ── Touch: swipe, swipe down to close, swipe up for details, pinch / double-tap zoom, tap for controls ──
+const zoom = {
+  s: 1, x: 0, y: 0,
+  el: () => $("#lb-media").querySelector("img"),
+  apply() { const el = this.el(); if (el) { el.style.transform = this.s === 1 ? "" : `translate(${this.x}px, ${this.y}px) scale(${this.s})`; } },
+  reset() { this.s = 1; this.x = this.y = 0; const el = this.el(); if (el) { el.style.transition = ""; el.style.transform = ""; } },
+  /** Keep the zoomed photo covering the screen: no panning past its edges. */
+  clamp() {
+    const el = this.el();
+    if (!el) return;
+    const w = el.offsetWidth, h = el.offsetHeight, W = innerWidth, H = innerHeight;
+    const mx = Math.max(0, (w * this.s - W) / 2), my = Math.max(0, (h * this.s - H) / 2);
+    this.x = Math.max(-mx, Math.min(mx, this.x)); this.y = Math.max(-my, Math.min(my, this.y));
+  },
+};
+function go(dir) {
+  const to = state.open + dir;
+  if (!state.items[to]) return snapBack();
+  const gen = viewGen;
+  const track = $("#lb-track");
+  track.style.transition = "transform .22s ease-out";
+  track.style.transform = `translateX(${dir > 0 ? "-66.6667%" : "0%"})`;
+  setTimeout(() => { if (lb().open && gen === viewGen) openAt(to); }, 220);
+}
+function snapBack() {
+  const track = $("#lb-track");
+  track.style.transition = "transform .2s ease-out";
+  track.style.transform = "";
+  const stage = $("#lb-stage");
+  stage.style.transition = "transform .2s ease-out";
+  stage.style.transform = "";
+  lb().style.removeProperty("--fade");
+}
+{
+  const stage = $("#lb-stage");
+  const pts = new Map();
+  let g = null; // the gesture in progress
+  let lastTap = 0, tapTimer = 0;
+  const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  stage.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" || e.target.closest(".lb-topbar, .lb-bottom")) return;
+    if (e.isPrimary) pts.clear(); // a first finger down starts fresh, whatever a lost pointerup left behind
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2 && zoom.el()) { if (g?.mode && g.mode !== "pan") snapBack(); g = { mode: "pinch", d0: dist(), s0: zoom.s }; return; }
+    if (pts.size > 1) return;
+    g = { mode: null, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, zx: zoom.x, zy: zoom.y, onVideo: e.target.tagName === "VIDEO" };
+  });
+  stage.addEventListener("pointermove", (e) => {
+    if (!g || !pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (g.mode === "pinch") {
+      if (pts.size < 2) return;
+      zoom.s = Math.max(1, Math.min(5, g.s0 * dist() / g.d0));
+      zoom.clamp(); zoom.apply();
+      return;
+    }
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+    if (!g.mode) {
+      if (Math.hypot(dx, dy) < 10) return;
+      g.mode = zoom.s > 1 ? "pan" : Math.abs(dx) > Math.abs(dy) ? "x" : dy > 0 ? "down" : "up";
+      if (lb().classList.contains("sheet-open")) g.mode = "none"; // the sheet is up: the photo stays put
+      // On a video, sideways drags belong to its timeline; swipe on the dark area around it to move on.
+      if (g.onVideo && g.mode !== "up") g.mode = "none";
+    }
+    if (g.mode === "pan") { zoom.x = g.zx + dx; zoom.y = g.zy + dy; zoom.clamp(); zoom.apply(); }
+    if (g.mode === "x") {
+      const edge = (dx > 0 && state.open === 0) || (dx < 0 && state.open === state.items.length - 1);
+      const track = $("#lb-track");
+      track.style.transition = "none";
+      track.style.transform = `translateX(calc(-33.3333% + ${edge ? dx / 3 : dx}px))`;
+    }
+    if (g.mode === "down") {
+      stage.style.transition = "none";
+      stage.style.transform = `translateY(${Math.max(0, dy)}px) scale(${1 - Math.min(0.15, dy / 2000)})`;
+      lb().style.setProperty("--fade", String(Math.max(0.2, 1 - dy / 400)));
+    }
+  });
+  const end = (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    if (!g) return;
+    if (g.mode === "pinch") {
+      if (pts.size === 0) { if (zoom.s < 1.05) zoom.reset(); g = null; }
+      else if (zoom.s < 1.05) { zoom.reset(); g = null; }
+      else { const [p] = pts.values(); g = { mode: "pan", x0: p.x, y0: p.y, zx: zoom.x, zy: zoom.y }; } // one finger left: keep panning
+      return;
+    }
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0, dt = e.timeStamp - g.t0;
+    const { mode, onVideo } = g;
+    g = null;
+    if (e.type === "pointercancel") return snapBack();
+    if (mode === "x") {
+      const fast = Math.abs(dx) / dt > 0.45 && Math.abs(dx) > 30;
+      if (Math.abs(dx) > innerWidth * 0.22 || fast) go(dx < 0 ? 1 : -1); else snapBack();
+    } else if (mode === "down") {
+      if (dy > 110 || (dy > 40 && dy / dt > 0.5)) close(); else snapBack();
+    } else if (mode === "up") {
+      if (-dy > 50) sheet(true);
+    } else if (!mode && dt < 300) {
+      if (onVideo) return; // the video's own controls take the tap
+      // A tap: hide/show the controls, or close the sheet. Two taps quickly: zoom in on that spot, or back out.
+      if (e.timeStamp - lastTap < 300 && zoom.el()) {
+        clearTimeout(tapTimer);
+        lastTap = 0;
+        const el = zoom.el();
+        el.style.transition = "transform .2s ease-out";
+        if (zoom.s > 1) zoom.reset();
+        else { zoom.s = 2.5; zoom.x = (innerWidth / 2 - e.clientX) * 1.5; zoom.y = (innerHeight / 2 - e.clientY) * 1.5; zoom.clamp(); zoom.apply(); }
+        setTimeout(() => { el.style.transition = ""; }, 220);
+        return;
+      }
+      lastTap = e.timeStamp;
+      clearTimeout(tapTimer);
+      tapTimer = setTimeout(() => {
+        if (lb().classList.contains("sheet-open")) sheet(false); else lb().classList.toggle("bare");
+      }, 260);
+    }
+  };
+  stage.addEventListener("pointerup", end);
+  stage.addEventListener("pointercancel", end);
+}
 $("#grid").addEventListener("click", (e) => {
   const t = e.target.closest(".tile");
   if (!t) return;
